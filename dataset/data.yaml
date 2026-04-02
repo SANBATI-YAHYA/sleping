@@ -1,0 +1,10 @@
+path: C:\Users\sanba\Desktop\Me\sleping\dataset
+train: images/train
+val: images/val
+
+nc: 2  # number of classes
+names: ['awake', 'asleep']  # class names
+
+# Class indices
+# 0: awake (eyes open)
+# 1: asleep (eyes closed)
