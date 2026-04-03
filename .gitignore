@@ -44,16 +44,7 @@ runs/
 weights/
 
 # Dataset (large files)
-dataset/images/
-dataset/labels/
-train/
-val/
-*.jpg
-*.jpeg
-*.png
-*.bmp
-*.gif
-*.tiff
+
 
 # Temporary files
 *.tmp
