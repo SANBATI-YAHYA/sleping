@@ -9,7 +9,26 @@ from pathlib import Path
 import argparse
 import sys
 
-def train_model(data_yaml, epochs=150, imgsz=640, batch_size=16, device=None, model_size='m'):
+ROOT_DIR = Path(__file__).resolve().parents[1]
+
+
+def find_latest_checkpoint():
+    """Return the most recent last.pt checkpoint under runs/detect."""
+    candidates = list((ROOT_DIR / 'runs' / 'detect').glob('**/weights/last.pt'))
+    if not candidates:
+        return None
+    return max(candidates, key=lambda p: p.stat().st_mtime)
+
+def train_model(
+    data_yaml,
+    epochs=150,
+    imgsz=640,
+    batch_size=16,
+    device=None,
+    model_size='m',
+    resume=False,
+    checkpoint=None,
+):
     """
     Train YOLOv8 model for sleepiness detection.
     
@@ -28,13 +47,29 @@ def train_model(data_yaml, epochs=150, imgsz=640, batch_size=16, device=None, mo
     
     # Verify data.yaml exists
     data_path = Path(data_yaml)
+    if not data_path.is_absolute():
+        data_path = ROOT_DIR / data_path
     if not data_path.exists():
         print(f"❌ Error: {data_yaml} not found!")
         sys.exit(1)
     
-    # Initialize model
-    print(f"\n📦 Loading YOLOv8{model_size} model...")
-    model = YOLO(f'yolov8{model_size}.pt')
+    # Initialize model (fresh training or resume from checkpoint)
+    if resume:
+        checkpoint_path = Path(checkpoint) if checkpoint else find_latest_checkpoint()
+        if checkpoint_path is None:
+            print("❌ Error: No checkpoint found to resume from (last.pt not found).")
+            sys.exit(1)
+        if not checkpoint_path.is_absolute():
+            checkpoint_path = ROOT_DIR / checkpoint_path
+        if not checkpoint_path.exists():
+            print(f"❌ Error: Checkpoint not found: {checkpoint_path}")
+            sys.exit(1)
+
+        print(f"\n♻️ Resuming training from: {checkpoint_path}")
+        model = YOLO(str(checkpoint_path))
+    else:
+        print(f"\n📦 Loading YOLOv8{model_size} model...")
+        model = YOLO(f'yolov8{model_size}.pt')
     
     # Set device
     if device is None:
@@ -50,6 +85,9 @@ def train_model(data_yaml, epochs=150, imgsz=640, batch_size=16, device=None, mo
     print(f"   - Image size: {imgsz}x{imgsz}")
     print(f"   - Batch size: {batch_size}")
     print(f"   - Model size: YOLOv8{model_size}")
+    print(f"   - Resume: {'Yes' if resume else 'No'}")
+    if resume:
+        print(f"   - Checkpoint: {checkpoint_path}")
     print(f"   - Device: {device if device else 'Auto-detect'}")
     print()
     
@@ -57,32 +95,38 @@ def train_model(data_yaml, epochs=150, imgsz=640, batch_size=16, device=None, mo
     print("🎯 Starting training...")
     print("-" * 70)
     
-    results = model.train(
-        data=str(data_path),
-        epochs=epochs,
-        imgsz=imgsz,
-        batch=batch_size,
-        device=device,
-        patience=20,  # Early stopping patience
-        save=True,
-        save_period=10,
-        project='runs/detect',
-        name='sleepiness_detection',
-        exist_ok=False,
-        verbose=True,
-        augment=True,  # Enable data augmentation
-        hsv_h=0.015,  # HSV hue augmentation
-        hsv_s=0.7,    # HSV saturation augmentation
-        hsv_v=0.4,    # HSV value augmentation
-        degrees=10,   # Rotation
-        translate=0.1,  # Translation
-        scale=0.5,    # Scale
-        flipud=0.5,   # Flip upside-down
-        fliplr=0.5,   # Flip left-right
-        mosaic=1.0,   # Mosaic augmentation
-        mixup=0.1,    # Mixup augmentation
-        copy_paste=0.0,  # Copy-paste augmentation
-    )
+    if resume:
+        # Resume uses the checkpoint's original training args/run folder.
+        results = model.train(resume=True)
+    else:
+        project_dir = ROOT_DIR / 'runs' / 'detect'
+
+        results = model.train(
+            data=str(data_path),
+            epochs=epochs,
+            imgsz=imgsz,
+            batch=batch_size,
+            device=device,
+            patience=20,  # Early stopping patience
+            save=True,
+            save_period=10,
+            project=str(project_dir),
+            name='sleepiness_detection',
+            exist_ok=False,
+            verbose=True,
+            augment=True,  # Enable data augmentation
+            hsv_h=0.015,  # HSV hue augmentation
+            hsv_s=0.7,    # HSV saturation augmentation
+            hsv_v=0.4,    # HSV value augmentation
+            degrees=10,   # Rotation
+            translate=0.1,  # Translation
+            scale=0.5,    # Scale
+            flipud=0.5,   # Flip upside-down
+            fliplr=0.5,   # Flip left-right
+            mosaic=1.0,   # Mosaic augmentation
+            mixup=0.1,    # Mixup augmentation
+            copy_paste=0.0,  # Copy-paste augmentation
+        )
     
     print("-" * 70)
     print("\n✅ Training complete!")
@@ -135,6 +179,17 @@ def main():
         choices=['n', 's', 'm', 'l', 'x'],
         help='Model size: n(ano), s(mall), m(edium), l(arge), x(extra-large) (default: m)'
     )
+    parser.add_argument(
+        '--resume',
+        action='store_true',
+        help='Resume training from a previous checkpoint'
+    )
+    parser.add_argument(
+        '--checkpoint',
+        type=str,
+        default=None,
+        help='Path to checkpoint (.pt) for resume (default: latest last.pt under runs/detect)'
+    )
     
     args = parser.parse_args()
     
@@ -144,7 +199,9 @@ def main():
         imgsz=args.imgsz,
         batch_size=args.batch,
         device=args.device,
-        model_size=args.model
+        model_size=args.model,
+        resume=args.resume,
+        checkpoint=args.checkpoint,
     )
 
 

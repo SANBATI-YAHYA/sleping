@@ -19,8 +19,29 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def list_available_cameras(max_cameras=5):
+    """Return a list of camera indices that can be opened and read."""
+    available = []
+    for idx in range(max_cameras):
+        cap = cv2.VideoCapture(idx)
+        if cap.isOpened():
+            ret, _ = cap.read()
+            if ret:
+                available.append(idx)
+        cap.release()
+    return available
+
+
 class SleepinessDetector:
-    def __init__(self, model_path, confidence=0.5, voice_alert=True, alert_delay=3.0):
+    def __init__(
+        self,
+        model_path,
+        confidence=0.5,
+        voice_alert=True,
+        alert_delay=3.0,
+        print_result=False,
+        result_interval=1.0,
+    ):
         """
         Initialize sleepiness detector.
         
@@ -34,6 +55,8 @@ class SleepinessDetector:
         self.confidence = confidence
         self.voice_alert = voice_alert
         self.alert_delay = alert_delay
+        self.print_result = print_result
+        self.result_interval = result_interval
         
         # Load model
         if not self.model_path.exists():
@@ -42,10 +65,16 @@ class SleepinessDetector:
         logger.info(f"📦 Loading model: {self.model_path}")
         self.model = YOLO(str(self.model_path))
         
-        # Initialize TTS engine
-        self.tts_engine = pyttsx3.init()
-        self.tts_engine.setProperty('rate', 150)  # Speech rate
-        self.tts_engine.setProperty('volume', 1.0)  # Volume
+        # Initialize TTS engine only when voice alerts are enabled.
+        self.tts_engine = None
+        if self.voice_alert:
+            try:
+                self.tts_engine = pyttsx3.init()
+                self.tts_engine.setProperty('rate', 150)  # Speech rate
+                self.tts_engine.setProperty('volume', 1.0)  # Volume
+            except Exception as e:
+                logger.warning(f"TTS unavailable ({e}). Voice alerts disabled.")
+                self.voice_alert = False
         
         # Variables for alert management
         self.last_alert_time = time.time()
@@ -55,6 +84,7 @@ class SleepinessDetector:
         # Frame rate tracking
         self.fps = 0
         self.frame_times = deque(maxlen=30)
+        self.last_result_log_time = 0.0
         
         # Statistics
         self.stats = {
@@ -72,6 +102,8 @@ class SleepinessDetector:
         
         def speak_async():
             try:
+                if self.tts_engine is None:
+                    return
                 self.tts_engine.say(text)
                 self.tts_engine.runAndWait()
             except Exception as e:
@@ -180,30 +212,57 @@ class SleepinessDetector:
         awake_pct = (self.stats['awake_frames'] / max(1, self.stats['total_frames'])) * 100
         stats_text = f"Awake: {awake_pct:.1f}% | Alerts: {self.stats['alerts_triggered']}"
         cv2.putText(frame, stats_text, (10, frame.shape[0] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1)
+
+        # Optional terminal output useful for streams/headless runs.
+        if self.print_result and (current_time - self.last_result_log_time >= self.result_interval):
+            state = "ASLEEP" if is_sleepy else "AWAKE"
+            logger.info(f"Result: {state} | FPS: {self.fps:.1f} | Alerts: {self.stats['alerts_triggered']}")
+            self.last_result_log_time = current_time
         
         return frame, is_sleepy
     
-    def run(self, camera_id=0):
+    def run(self, source=0, auto_camera=False, max_cameras=5):
         """
         Run real-time sleepiness detection.
         
         Args:
-            camera_id: Webcam ID (default: 0)
+            source: Camera index, video path, or stream URL
+            auto_camera: Auto-find first working webcam index
+            max_cameras: Max camera indices to scan when auto mode is enabled
         """
         logger.info("📹 Starting Real-time Detection")
         logger.info("Press 'q' to quit, 's' to toggle sound, 'r' to reset stats")
-        
-        # Initialize webcam
-        cap = cv2.VideoCapture(camera_id)
+
+        # Resolve input source: camera index, local file, or stream URL.
+        source_to_open = source
+        if auto_camera:
+            cameras = list_available_cameras(max_cameras=max_cameras)
+            if not cameras:
+                logger.error(f"❌ No working camera found in indices 0..{max_cameras - 1}")
+                return
+            source_to_open = cameras[0]
+            logger.info(f"✅ Auto camera selected: {source_to_open}")
+        elif isinstance(source, str) and source.isdigit():
+            source_to_open = int(source)
+
+        if isinstance(source_to_open, str):
+            source_l = source_to_open.lower()
+            is_url = source_l.startswith(('rtsp://', 'rtmp://', 'http://', 'https://'))
+            is_file = Path(source_to_open).exists()
+            if not is_url and not is_file:
+                logger.error(f"❌ Source not found: {source_to_open}")
+                return
+
+        cap = cv2.VideoCapture(source_to_open)
         
         if not cap.isOpened():
-            logger.error(f"❌ Failed to open camera {camera_id}")
+            logger.error(f"❌ Failed to open source: {source_to_open}")
             return
         
         # Get camera properties
         frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        logger.info(f"📷 Camera resolution: {frame_width}x{frame_height}")
+        logger.info(f"📷 Input resolution: {frame_width}x{frame_height}")
         
         try:
             while True:
@@ -283,7 +342,24 @@ def main():
         '--camera',
         type=int,
         default=0,
-        help='Camera ID (default: 0)'
+        help='Camera ID (default: 0, kept for backward compatibility)'
+    )
+    parser.add_argument(
+        '--source',
+        type=str,
+        default=None,
+        help='Input source: camera index ("0"), video file (.mp4), or stream URL (rtsp/http)'
+    )
+    parser.add_argument(
+        '--auto-camera',
+        action='store_true',
+        help='Auto-detect first working webcam index (0,1,2,...)'
+    )
+    parser.add_argument(
+        '--max-cameras',
+        type=int,
+        default=5,
+        help='Maximum webcam indices to scan with --auto-camera (default: 5)'
     )
     parser.add_argument(
         '--no-alert',
@@ -296,17 +372,35 @@ def main():
         default=3.0,
         help='Delay between alerts in seconds (default: 3.0)'
     )
+    parser.add_argument(
+        '--print-result',
+        action='store_true',
+        help='Print detection result periodically in terminal (useful for streams/headless)'
+    )
+    parser.add_argument(
+        '--result-interval',
+        type=float,
+        default=1.0,
+        help='Seconds between terminal result logs when --print-result is used (default: 1.0)'
+    )
     
     args = parser.parse_args()
+
+    source = args.source if args.source is not None else args.camera
+    auto_camera = args.auto_camera or (isinstance(source, str) and source.lower() == 'auto')
+    if isinstance(source, str) and source.lower() == 'auto':
+        source = 0
     
     try:
         detector = SleepinessDetector(
             model_path=args.model,
             confidence=args.confidence,
             voice_alert=not args.no_alert,
-            alert_delay=args.alert_delay
+            alert_delay=args.alert_delay,
+            print_result=args.print_result,
+            result_interval=args.result_interval,
         )
-        detector.run(camera_id=args.camera)
+        detector.run(source=source, auto_camera=auto_camera, max_cameras=args.max_cameras)
     
     except FileNotFoundError as e:
         logger.error(f"❌ {e}")
