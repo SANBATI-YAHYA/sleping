@@ -4,6 +4,7 @@ numpy>=1.26
 torch>=2.1
 torchvision>=0.16
 pyttsx3>=2.99
+mediapipe>=0.10.0
 scikit-learn>=1.4
 pillow>=10.0
 matplotlib>=3.8

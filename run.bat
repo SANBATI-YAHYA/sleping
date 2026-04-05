@@ -1,130 +1,106 @@
 @echo off
-REM YOLOv8 Sleepiness Detection - Windows Quick Commands
-REM
-
+REM Sleepiness Detection - Windows Launcher
 setlocal enabledelayedexpansion
 
 :menu
 cls
 echo.
 echo ========================================
-echo   YOLOv8 Sleepiness Detection System
+echo   SLEEPINESS DETECTION SYSTEM
 echo ========================================
 echo.
-echo 1. Setup (Install dependencies)
+echo 1. Setup (create venv + install deps)
 echo 2. Prepare Dataset
-echo 3. Quick Train (Nano model, 50 epochs)
-echo 4. Standard Train (Medium model, 150 epochs)
-echo 5. Run Real-time Detection
-echo 6. Open Documentation
-echo 7. Exit
+echo 3. Quick Train (YOLOv8n, 50 epochs)
+echo 4. Standard Train (YOLOv8m, 150 epochs)
+echo 5. Run Standard Detection
+echo 6. Run Advanced Detection
+echo 7. Open README
+echo 8. Exit
 echo.
-set /p choice=Enter your choice (1-7): 
+set /p choice=Enter your choice (1-8): 
 
 if "%choice%"=="1" goto setup
 if "%choice%"=="2" goto prepare
 if "%choice%"=="3" goto train_quick
 if "%choice%"=="4" goto train_standard
-if "%choice%"=="5" goto detect
-if "%choice%"=="6" goto docs
-if "%choice%"=="7" goto end
+if "%choice%"=="5" goto detect_standard
+if "%choice%"=="6" goto detect_advanced
+if "%choice%"=="7" goto docs
+if "%choice%"=="8" goto end
 
 echo Invalid choice!
-timeout /t 2
+timeout /t 2 >nul
 goto menu
 
 :setup
 cls
 echo.
-echo Setting up Python environment...
-echo.
-
-if not exist venv (
-    echo Creating virtual environment...
-    python -m venv venv
+echo [SETUP] Preparing environment...
+if not exist ".venv" (
+    python -m venv .venv
 )
-
-echo Activating virtual environment...
-call venv\Scripts\activate.bat
-
-echo Upgrading pip...
+call .venv\Scripts\activate.bat
 python -m pip install --upgrade pip
-
-echo Installing PyTorch with CUDA support...
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
-
-echo Installing other dependencies...
 pip install -r requirements.txt
-
 echo.
-echo ========================================
-echo Setup complete!
-echo ========================================
-echo.
+echo [DONE] Setup complete.
 pause
 goto menu
 
 :prepare
 cls
-echo.
-echo Activating virtual environment...
-call venv\Scripts\activate.bat
-
-echo Preparing dataset in YOLO format...
+if not exist ".venv\Scripts\activate.bat" goto no_venv
+call .venv\Scripts\activate.bat
 python scripts\prepare_dataset.py
-
-echo.
 pause
 goto menu
 
 :train_quick
 cls
-echo.
-echo Activating virtual environment...
-call venv\Scripts\activate.bat
-
-echo Starting quick training (Nano model, 50 epochs)...
+if not exist ".venv\Scripts\activate.bat" goto no_venv
+call .venv\Scripts\activate.bat
 python scripts\train.py --model n --epochs 50 --batch 16
-
-echo.
 pause
 goto menu
 
 :train_standard
 cls
-echo.
-echo Activating virtual environment...
-call venv\Scripts\activate.bat
-
-echo Starting standard training (Medium model, 150 epochs)...
+if not exist ".venv\Scripts\activate.bat" goto no_venv
+call .venv\Scripts\activate.bat
 python scripts\train.py --model m --epochs 150 --batch 16
-
-echo.
 pause
 goto menu
 
-:detect
+:detect_standard
 cls
-echo.
-echo Activating virtual environment...
-call venv\Scripts\activate.bat
+if not exist ".venv\Scripts\activate.bat" goto no_venv
+call .venv\Scripts\activate.bat
+python scripts\detect.py --model best.pt --auto-camera
+pause
+goto menu
 
-echo Starting real-time detection...
-echo Controls: 'q' = quit, 's' = toggle sound, 'r' = reset stats
-echo.
-python scripts\detect.py
+:detect_advanced
+cls
+if not exist ".venv\Scripts\activate.bat" goto no_venv
+call .venv\Scripts\activate.bat
+python sleepiness_detector_v2.py --model best.pt --auto-camera --smoothing 3
+pause
+goto menu
 
+:no_venv
 echo.
+echo [ERROR] Virtual environment not found.
+echo Run option 1 (Setup) first.
 pause
 goto menu
 
 :docs
 start README.md
-start QUICKSTART.md
 goto menu
 
 :end
 echo.
 echo Goodbye!
 echo.
-exit /b
+exit /b 0
